@@ -1,13 +1,12 @@
 {
  "data": {
-  "version": 10,
-  "date": "2026-11-28",
-  "url": "data-10.json.gz",
-  "sha256": "813b86e3aa3410538578f316a3698b585d54ed7d8d9c266bc8f3f9e0b96feacd",
-  "size": 1090669,
+  "version": 11,
+  "date": "2026-11-29",
+  "url": "data-11.json.gz",
+  "sha256": "14472666a0ca83342e67baf04db88c1c81c6b1081b8349886b68ff68d2c3e6af",
+  "size": 1094890,
   "summary": [
-   "1 fiche coureur avec un changement d'équipe",
-   "Archives : 27 éditions corrigées ou complétées par les bénévoles de Wikidata"
+   "Fiches coureurs et classements complétés"
   ]
  }
 }
