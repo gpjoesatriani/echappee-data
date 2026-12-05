@@ -1,12 +1,12 @@
 {
  "data": {
-  "version": 15,
-  "date": "2026-12-04",
-  "url": "data-15.json.gz",
-  "sha256": "25430497b085e1b3eb12199b23eb50dd547fd5921a564b03a7da7503d83073d7",
-  "size": 1094218,
+  "version": 16,
+  "date": "2026-12-05",
+  "url": "data-16.json.gz",
+  "sha256": "d73ebe253683b14dbc1161f0d13fe39f73dd5717550c1107dc14647efc4aa4e2",
+  "size": 1091671,
   "summary": [
-   "Fiches coureurs et classements complétés"
+   "Archives : 7 éditions corrigées ou complétées par les bénévoles de Wikidata"
   ]
  }
 }
