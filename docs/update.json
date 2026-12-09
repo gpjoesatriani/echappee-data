@@ -1,12 +1,12 @@
 {
  "data": {
-  "version": 18,
-  "date": "2026-12-08",
-  "url": "data-18.json.gz",
-  "sha256": "0f2da91abf71fb517d7c37fa579326254efff59565d395aed6a3758a4b73db68",
-  "size": 1100055,
+  "version": 19,
+  "date": "2026-12-09",
+  "url": "data-19.json.gz",
+  "sha256": "52e8b4884048175313b913fb58987795b4be82bf6fdb1bde5302d0193aaa5bf8",
+  "size": 1101797,
   "summary": [
-   "Archives : 3 éditions corrigées ou complétées par les bénévoles de Wikidata"
+   "Archives : 6 éditions corrigées ou complétées par les bénévoles de Wikidata"
   ]
  }
 }
