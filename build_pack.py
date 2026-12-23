@@ -25,7 +25,8 @@ GRAND_TOURS = [TDF, GIRO, VUELTA]
 WORLDS = "Q13603535"
 SEIXAS = "Q125848633"
 BIG_RACES = GRAND_TOURS + MONUMENTS + [WORLDS]
-HISTORIC_ISO = {"Q29999": "NL", "Q172579": "IT", "Q174193": "GB", "Q15180": "RU"}
+HISTORIC_ISO = {"Q29999": "NL", "Q172579": "IT", "Q174193": "GB", "Q15180": "RU",
+                "Q55": "NL"}  # Pays-Bas : Wikidata réserve le code NL au royaume (Q29999)
 
 RACE_QUERIES = ["header", "race_editions", "race_stagewins", "race_gaps", "race_nostagewin", "race_longest_stages"]
 EDITION_QUERIES = ["header", "edition_stages", "ranking", "jerseys", "edition_teams"]
@@ -113,6 +114,7 @@ def nationalities(people) -> dict:
             by.setdefault(x["p"], []).append(x)
         for p, rs in by.items():
             iso = next((x["sIso"] for x in rs if x.get("sIso")), None) \
+                or next((HISTORIC_ISO[x["s"]] for x in rs if x.get("s") in HISTORIC_ISO), None) \
                 or next((x["cIso"] for x in rs if x.get("cIso")), None) \
                 or next((HISTORIC_ISO[x["c"]] for x in rs if x.get("c") in HISTORIC_ISO), None)
             if iso:
