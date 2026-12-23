@@ -1,16 +1,22 @@
 """Construit le paquet de données cyclistes publié dans docs/.
 
-Sources : Wikidata (CC0), via le miroir QLever. Aucune donnée n'est publiée si la collecte échoue.
+Source : le service officiel de Wikidata (CC0). Aucune donnée n'est publiée si la collecte échoue.
+
+    python build_pack.py          collecte complète
+    python build_pack.py --auto   complète si la dernière a 7 jours ; sinon, seulement les courses en cours
+                                  ou finies depuis 3 jours au plus ; sinon rien
 """
 import datetime as dt
 import gzip
 import hashlib
 import json
+import re
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-import qlever
+import wikidata
 
 ROOT = Path(__file__).resolve().parent
 DOCS = ROOT / "docs"
@@ -18,6 +24,9 @@ MANIFEST = DOCS / "update.json"
 TODAY = dt.date.today()
 RECENT = (TODAY - dt.timedelta(days=420)).isoformat()
 MAX_FAILURE_RATE = 0.10
+STATE = ROOT / "state.json"  # date de la dernière collecte complète réussie
+FULL_EVERY = 7  # jours
+AFTER_RACE = 3  # jours : les bénévoles de Wikidata complètent parfois les résultats avec retard
 
 TDF, GIRO, VUELTA = "Q33881", "Q33861", "Q33937"
 MONUMENTS = ["Q33951", "Q33970", "Q33992", "Q34009", "Q34032"]
@@ -32,7 +41,8 @@ RACE_QUERIES = ["header", "race_editions", "race_stagewins", "race_gaps", "race_
 EDITION_QUERIES = ["header", "edition_stages", "ranking", "jerseys", "edition_teams"]
 RIDER_QUERIES = ["rider", "rider_teams", "rider_wins", "rider_rankings", "rider_starts"]
 TEAM_QUERIES = ["header", "team_seasons", "team_names", "team_riders"]
-BATCH_SIZE = {"rider_wins": 40, "rider_rankings": 60, "team_riders": 40, "header": 80}
+BATCH_SIZE = {"rider_wins": 40, "rider_rankings": 60, "team_riders": 40, "header": 80,
+              "race_editions": 8, "race_stagewins": 8, "race_gaps": 20, "race_nostagewin": 8, "race_longest_stages": 4}
 
 results: dict[str, dict] = {}
 calls = failures = 0
@@ -56,7 +66,7 @@ def fetch(jobs, label):
     todo = [j for j in dict.fromkeys(jobs) if key(*j) not in results]
     tasks, grouped = [], {}
     for n, i, ids in todo:
-        if n in qlever.BATCHABLE and i and not ids:
+        if n in wikidata.BATCHABLE and i and not ids:
             grouped.setdefault(n, []).append(i)
         else:
             tasks.append(("one", n, i, ids))
@@ -67,9 +77,12 @@ def fetch(jobs, label):
 
     def go(t):
         kind, n, i, ids = t
-        return t, qlever.run_batch(n, i) if kind == "batch" else qlever.run(n, i, list(ids) if ids else None)
+        t0 = time.monotonic()
+        res = wikidata.run_batch(n, i) if kind == "batch" else wikidata.run(n, i, list(ids) if ids else None)
+        print(f"  {n} : {time.monotonic() - t0:.0f} s", flush=True)
+        return t, res
 
-    with ThreadPoolExecutor(2) as pool:
+    with ThreadPoolExecutor(1) as pool:
         for fut in as_completed([pool.submit(go, t) for t in tasks]):
             calls += 1
             try:
@@ -83,6 +96,43 @@ def fetch(jobs, label):
                     results[key(n, one)] = r
             else:
                 results[key(n, i, ids)] = res
+
+
+def tidy(entries: dict) -> dict:
+    """Une seule écriture par nombre (« 10.0 » et « 10 », 11.3611111 plus ou moins arrondi) :
+    sans cela, chaque différence d'écriture passerait pour une nouveauté."""
+    def one(x):
+        if not isinstance(x, str) or not re.fullmatch(r"-?\d+\.\d+", x):
+            return x
+        if len(x.split(".")[1]) > 6:
+            x = f"{float(x):.6f}"
+        return x.rstrip("0").rstrip(".")
+    for v in entries.values():
+        v["r"] = [[one(x) for x in r] for r in v["r"]]
+    return entries
+
+
+def active_races(cal: dict) -> dict[str, dt.date]:
+    """Courses en cours ou tout juste finies : {identifiant: date de départ}."""
+    out = {}
+    for r in cal["races"]:
+        if r.get("qid") and r.get("start"):
+            start = dt.date.fromisoformat(r["start"][:10])
+            end = dt.date.fromisoformat((r.get("end") or r["start"])[:10])
+            if start <= TODAY <= end + dt.timedelta(days=AFTER_RACE):
+                out[r["qid"]] = min(start, out.get(r["qid"], start))
+    return out
+
+
+def full_is_due() -> bool:
+    if not STATE.exists():
+        return True
+    last = dt.date.fromisoformat(json.loads(STATE.read_text(encoding="utf-8"))["full"])
+    return (TODAY - last).days >= FULL_EVERY
+
+
+def mark_full() -> None:
+    STATE.write_text(json.dumps({"full": TODAY.isoformat()}) + "\n", encoding="utf-8")
 
 
 def previous_pack() -> tuple[dict, int]:
@@ -172,10 +222,18 @@ def fingerprint(pack: dict) -> str:
 
 
 def main() -> int:
-    old_pack, version = previous_pack()
-    old = old_pack.get("entries", {})
     cal = json.loads((ROOT / "races.json").read_text(encoding="utf-8"))
     races = list(dict.fromkeys([r["qid"] for r in cal["races"] if r.get("qid")] + [h["qid"] for h in cal.get("history", [])]))
+    active = active_races(cal)
+    full = "--auto" not in sys.argv or full_is_due()
+    if not full:
+        if not active:
+            print("Aucune course en ce moment : rien à faire.", flush=True)
+            return 0
+        races = list(active)
+    print("Collecte complète" if full else "Courses du moment : " + ", ".join(races), flush=True)
+    old_pack, version = previous_pack()
+    old = tidy(old_pack.get("entries", {}))
 
     fetch([(n, r, None) for r in races for n in RACE_QUERIES] + [
         ("pantheon_gt", None, None), ("pantheon_monuments", None, None), ("pantheon_gt_stages", None, None),
@@ -187,7 +245,8 @@ def main() -> int:
     for r in races:
         for e in rows("race_editions", r):
             d = (e.get("date") or "")[:10]
-            if is_q(e.get("ed")) and d and RECENT <= d <= TODAY.isoformat():
+            since = RECENT if full else (active[r] - dt.timedelta(days=3)).isoformat()
+            if is_q(e.get("ed")) and d and since <= d <= TODAY.isoformat():
                 editions[e["ed"]] = e.get("edLabel")
     fetch([(n, e, None) for e in editions for n in EDITION_QUERIES], "éditions récentes")
 
@@ -211,7 +270,7 @@ def main() -> int:
     teams = {t for t in teams if is_q(t)}
     fetch([(n, t, None) for t in sorted(teams) for n in TEAM_QUERIES], "équipes")
 
-    nat = nationalities(riders)
+    nat = old_pack.get("nat", {}) | nationalities(riders)
     print(f"{calls} appels, {failures} échecs", flush=True)
     if not calls or failures / calls > MAX_FAILURE_RATE:
         print("Trop d'échecs : rien n'est publié.", flush=True)
@@ -220,12 +279,12 @@ def main() -> int:
     # Les libellés manquants en français viennent des autres langues
     for prefix, ids in (("rider", riders), ("header", set(races) | set(editions) | teams)):
         missing = [i for i in ids if (r := results.get(key(prefix, i))) and r["r"] and r["r"][0][r["v"].index("label")] is None]
-        names = qlever.labels(missing)
+        names = wikidata.labels(missing)
         for i in missing:
             r = results[key(prefix, i)]
             r["r"][0][r["v"].index("label")] = names.get(i)
 
-    index = {}
+    index = {x[0]: x for x in old_pack.get("index") or []}
     for r in races:
         h = (rows("header", r) or [{}])[0]
         if h.get("label"):
@@ -242,11 +301,14 @@ def main() -> int:
         if h.get("label"):
             index[t] = [t, h["label"], "team", h.get("desc"), h.get("logo") or h.get("img")]
 
+    tidy(results)
     keep_good_values(old)
     # Une réponse vide ne doit jamais masquer les données déjà présentes dans l'appli
     for k in [k for k, v in results.items() if not v["r"]]:
         del results[k]
-    body ={"entries": results, "index": sorted(index.values(), key=lambda x: x[0]), "nat": dict(sorted(nat.items()))}
+    if full:
+        mark_full()
+    body = {"entries": results, "index": sorted(index.values(), key=lambda x: x[0]), "nat": dict(sorted(nat.items()))}
     if old_pack and fingerprint(old_pack) == fingerprint(body):
         print("Rien de nouveau.", flush=True)
         return 0
